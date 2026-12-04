@@ -1,0 +1,56 @@
+name: Certificate check
+
+# The GitHub Pages certificate for capro.dev expired in November 2026 and its
+# auto-renewal sat wedged in bad_authz for six days before anyone noticed. This
+# surfaces the same failure as an issue the week it happens.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 1"
+
+permissions:
+  pages: read
+  issues: write
+
+jobs:
+  certificate:
+    name: GitHub Pages certificate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check certificate state and expiry
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cert=$(gh api "repos/${{ github.repository }}/pages" --jq '.https_certificate')
+          state=$(jq -r '.state' <<<"$cert")
+          expires=$(jq -r '.expires_at' <<<"$cert")
+          days=$(( ( $(date -d "$expires" +%s) - $(date +%s) ) / 86400 ))
+          echo "state=$state expires=$expires days=$days"
+
+          problems=""
+          [ "$state" = approved ] || problems="certificate state is '$state', not 'approved'"
+          [ "$days" -ge 21 ] || problems="${problems:+$problems; }certificate expires in $days days ($expires)"
+
+          {
+            echo "problems=$problems"
+            echo "detail=state=$state, expires=$expires ($days days), renewal is automatic and should never get this close"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Open an issue
+        if: steps.check.outputs.problems != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: "Pages certificate for capro.dev needs attention"
+          PROBLEMS: ${{ steps.check.outputs.problems }}
+          DETAIL: ${{ steps.check.outputs.detail }}
+        run: |
+          if [ -n "$(gh issue list --state open --search "$TITLE" in:title --json number --jq '.[0].number')" ]; then
+            echo "issue already open"; exit 0
+          fi
+          gh issue create --title "$TITLE" --body "$PROBLEMS
+
+          $DETAIL
+
+          A wedged renewal is cleared by removing and re-adding the custom domain under Settings -> Pages. That requires the DNS records to resolve straight to GitHub Pages, not through a proxy."
