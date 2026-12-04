@@ -15,9 +15,13 @@ jobs:
     name: Build & Deploy
     runs-on: ubuntu-latest
     steps:
+      # Dependabot's pull_request events carry a read-only GITHUB_TOKEN, so every
+      # comment step 403s. Without continue-on-error the first one kills the job
+      # before checkout and the PR never gets built at all.
       - name: Comment PR – building
         if: github.event_name == 'pull_request'
         uses: thollander/actions-comment-pull-request@v3
+        continue-on-error: true
         with:
           comment-tag: preview
           message: |
@@ -55,10 +59,14 @@ jobs:
           hugo --minify \
             --baseURL https://${{github.event.number}}--capro-uio.netlify.app
 
+      # Dependabot PRs get no repository secrets, so there is no Netlify preview
+      # for them. Build, content lint and link check still run against ./public.
       - name: Install netlify cli
+        if: github.actor != 'dependabot[bot]'
         run: npm install netlify-cli -g
 
       - name: Deploy preview
+        if: github.actor != 'dependabot[bot]'
         env:
           NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
           NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
@@ -85,7 +93,7 @@ jobs:
 
       - name: Accessibility audit
         id: a11y
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' && github.actor != 'dependabot[bot]'
         run: |
           url=https://${{github.event.number}}--capro-uio.netlify.app
           # the alias is not always live the instant `netlify deploy` returns
@@ -101,6 +109,7 @@ jobs:
       - name: Comment PR – accessibility
         if: always() && github.event_name == 'pull_request' && hashFiles('a11y-report.md') != ''
         uses: thollander/actions-comment-pull-request@v3
+        continue-on-error: true
         with:
           comment-tag: a11y
           file-path: a11y-report.md
@@ -108,6 +117,7 @@ jobs:
       - name: Comment PR – success
         if: success() && github.event_name == 'pull_request'
         uses: thollander/actions-comment-pull-request@v3
+        continue-on-error: true
         with:
           comment-tag: preview
           message: |
@@ -117,6 +127,7 @@ jobs:
       - name: Comment PR – failure
         if: failure() && steps.a11y.outcome != 'failure' && github.event_name == 'pull_request'
         uses: thollander/actions-comment-pull-request@v3
+        continue-on-error: true
         with:
           comment-tag: preview
           message: |
@@ -127,6 +138,7 @@ jobs:
       - name: Comment PR – deployed but audit failed
         if: always() && steps.a11y.outcome == 'failure' && github.event_name == 'pull_request'
         uses: thollander/actions-comment-pull-request@v3
+        continue-on-error: true
         with:
           comment-tag: preview
           message: |
